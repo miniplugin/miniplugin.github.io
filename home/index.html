@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>싱크홀 위험경로 경보 서비스</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background: #f4f6f9; color: #1a2332; }
+  #app { display: flex; height: 100vh; }
+  #sidebar { width: 360px; background: #fff; box-shadow: 2px 0 12px rgba(0,0,0,0.08); display: flex; flex-direction: column; z-index: 1000; }
+  #sidebar header { padding: 20px; background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff; }
+  #sidebar header h1 { font-size: 19px; letter-spacing: -0.5px; }
+  #sidebar header p { font-size: 12px; opacity: 0.85; margin-top: 6px; line-height: 1.5; }
+  .panel { padding: 16px 20px; border-bottom: 1px solid #eef1f6; }
+  .panel h2 { font-size: 13px; color: #64748b; margin-bottom: 10px; font-weight: 700; letter-spacing: 0.3px; }
+  .input-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .input-row input { flex: 1; padding: 10px 12px; border: 1.5px solid #dbe2ec; border-radius: 8px; font-size: 13px; outline: none; transition: border 0.15s; }
+  .input-row input:focus { border-color: #2563eb; }
+  .btn { padding: 10px 14px; border: none; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+  .btn-primary { background: #2563eb; color: #fff; width: 100%; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-ghost { background: #eef2f9; color: #334155; }
+  .btn-ghost:hover { background: #e2e8f4; }
+  .btn-danger { background: #dc2626; color: #fff; }
+  .btn-danger:hover { background: #b91c1c; }
+  .btn-safe { background: #059669; color: #fff; }
+  .btn-safe:hover { background: #047857; }
+  .legend { display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: #475569; }
+  .legend div { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .dot.high { background: #dc2626; box-shadow: 0 0 0 3px rgba(220,38,38,0.2); }
+  .dot.mid { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,0.2); }
+  .dot.low { background: #eab308; box-shadow: 0 0 0 3px rgba(234,179,8,0.2); }
+  .dot.route { background: #2563eb; }
+  .dot.safe-route { background: #059669; }
+  #list { flex: 1; overflow-y: auto; padding: 8px 12px 20px; }
+  .card { padding: 11px 12px; border-radius: 9px; margin-bottom: 7px; cursor: pointer; border: 1.5px solid #eef1f6; transition: all 0.15s; background: #fff; }
+  .card:hover { border-color: #2563eb; background: #f8faff; transform: translateX(2px); }
+  .card .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .card .gu { font-size: 11px; font-weight: 700; color: #2563eb; background: #eef4ff; padding: 2px 7px; border-radius: 5px; }
+  .card .len { font-size: 11px; color: #94a3b8; }
+  .card .addr { font-size: 12.5px; color: #1e293b; line-height: 1.45; font-weight: 600; }
+  .card .reason { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+  #map { flex: 1; }
+  .leaflet-popup-content { font-size: 13px; line-height: 1.6; }
+  .leaflet-popup-content b { color: #dc2626; }
+  /* 경고 팝업 */
+  #overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: center; justify-content: center; z-index: 9999; backdrop-filter: blur(3px); }
+  #overlay.show { display: flex; }
+  .modal { background: #fff; border-radius: 16px; width: 420px; max-width: 92vw; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.3); animation: pop 0.25s ease; }
+  @keyframes pop { from { transform: scale(0.92); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .modal-head { background: linear-gradient(135deg, #dc2626, #b91c1c); color: #fff; padding: 20px 22px; }
+  .modal-head .icon { font-size: 26px; margin-bottom: 6px; }
+  .modal-head h3 { font-size: 17px; letter-spacing: -0.3px; }
+  .modal-body { padding: 20px 22px; }
+  .modal-body p { font-size: 13.5px; color: #475569; line-height: 1.65; margin-bottom: 12px; }
+  .risk-list { background: #fef2f2; border: 1px solid #fecaca; border-radius: 9px; padding: 12px 14px; max-height: 160px; overflow-y: auto; }
+  .risk-item { font-size: 12.5px; color: #991b1b; padding: 5px 0; border-bottom: 1px dashed #fecaca; }
+  .risk-item:last-child { border-bottom: none; }
+  .risk-item b { color: #dc2626; }
+  .modal-foot { padding: 0 22px 20px; display: flex; gap: 10px; }
+  .modal-foot .btn { flex: 1; padding: 13px; font-size: 13.5px; }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(80px); background: #1e293b; color: #fff; padding: 12px 22px; border-radius: 10px; font-size: 13px; opacity: 0; transition: all 0.3s; z-index: 10000; }
+  .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <header>
+      <h1>🕳️ 싱크홀 위험경로 경보</h1>
+      <p>서울시 지반침하 고위험지역 50곳 기반<br>안전한 길찾기를 안내합니다</p>
+    </header>
+
+    <div class="panel">
+      <h2>경로 탐색</h2>
+      <div class="input-row">
+        <input id="startInput" placeholder="출발지 (예: 강남역)" />
+      </div>
+      <div class="input-row">
+        <input id="endInput" placeholder="도착지 (예: 광화문)" />
+      </div>
+      <button class="btn btn-primary" onclick="findRoute()">안전 경로 찾기</button>
+    </div>
+
+    <div class="panel">
+      <h2>범례</h2>
+      <div class="legend">
+        <div><span class="dot high"></span> 고위험 (침수·사고이력·공사장)</div>
+        <div><span class="dot mid"></span> 중위험 (노후시설물)</div>
+        <div><span class="dot low"></span> 저위험 (일반 구간)</div>
+        <div><span class="dot route"></span> 일반 경로</div>
+        <div><span class="dot safe-route"></span> 우회 안전 경로</div>
+      </div>
+    </div>
+
+    <div id="list"></div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<div id="overlay">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="icon">⚠️</div>
+      <h3>경로상에 싱크홀 위험지역이 있습니다</h3>
+    </div>
+    <div class="modal-body">
+      <p>선택하신 경로가 아래 <b>지반침하 고위험지역</b>을 통과합니다. 안전을 위해 우회 경로를 이용하시겠습니까?</p>
+      <div class="risk-list" id="riskList"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-safe" onclick="chooseSafeRoute()">새 안전 경로 찾기</button>
+      <button class="btn btn-danger" onclick="chooseOriginalRoute()">기존 경로 이용</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+<script>
+/* ============================================================
+   서울시 지반침하 고위험지역 50곳
+   출처: MBC 뉴스데스크 (2025.4.8) / 서울시 2024.10 국토부 보고 자료
+   좌표는 근사값이며, 실제 배포 시 정밀 검증 필요
+   ============================================================ */
+const SINKHOLES = [
+  {id:1, gu:"강남구", addr:"언주로 (압구정동 477 ~ 개포동 1282-5)", len:6700, reason:"지반침하사고 발생 빈도 높음", lat:37.5270, lng:127.0390, level:"high"},
+  {id:2, gu:"강남구", addr:"선릉로 (구룡마을입구교차로 ~ 압구정동 507)", len:6320, reason:"지반침하사고 발생 빈도 높음", lat:37.5045, lng:127.0490, level:"high"},
+  {id:3, gu:"구로구", addr:"고척동 76-368", len:80, reason:"관로 구간 토사 유실로 인한 도로 침하", lat:37.5010, lng:126.8600, level:"high"},
+  {id:4, gu:"구로구", addr:"구로동 712-8", len:30, reason:"관로 구간 토사 유실로 인한 보도 침하", lat:37.4950, lng:126.8870, level:"high"},
+  {id:5, gu:"구로구", addr:"고척동 76-74 ~ 고척동 77-5", len:290, reason:"노후 하수관로 매설", lat:37.5015, lng:126.8610, level:"mid"},
+  {id:6, gu:"광진구", addr:"자양1·2동 일대 등", len:5029, reason:"침수구간", lat:37.5340, lng:127.0700, level:"high"},
+  {id:7, gu:"광진구", addr:"구의1동 일대 (구의동 640-6 등)", len:4529, reason:"침수구간", lat:37.5370, lng:127.0850, level:"high"},
+  {id:8, gu:"광진구", addr:"구의2동 일대 (구의동 75-1 등)", len:1354, reason:"침수구간", lat:37.5420, lng:127.0900, level:"high"},
+  {id:9, gu:"광진구", addr:"능동·군자동 일대 (군자동 49-1 등)", len:2232, reason:"침수구간", lat:37.5480, lng:127.0770, level:"high"},
+  {id:10, gu:"광진구", addr:"화양동 일대 (화양동 37-82 등)", len:1846, reason:"침수구간", lat:37.5440, lng:127.0700, level:"high"},
+  {id:11, gu:"광진구", addr:"광장동 188-2번지 일원", len:100, reason:"지하개발 공사장 주변", lat:37.5450, lng:127.1050, level:"high"},
+  {id:12, gu:"광진구", addr:"자양4동 43-44번지 전통시장 공영주차장", len:200, reason:"", lat:37.5320, lng:127.0750, level:"low"},
+  {id:13, gu:"광진구", addr:"자양4동 72-1번지 일원", len:70, reason:"", lat:37.5330, lng:127.0760, level:"low"},
+  {id:14, gu:"광진구", addr:"구의1동 252-95번지 일원", len:70, reason:"", lat:37.5380, lng:127.0840, level:"low"},
+  {id:15, gu:"광진구", addr:"구의1동 246-10번지 일원", len:100, reason:"", lat:37.5385, lng:127.0845, level:"low"},
+  {id:16, gu:"광진구", addr:"자양4동 57-153번지 일원", len:250, reason:"", lat:37.5335, lng:127.0770, level:"low"},
+  {id:17, gu:"광진구", addr:"자양4동 8-8번지 일원", len:200, reason:"", lat:37.5345, lng:127.0780, level:"low"},
+  {id:18, gu:"광진구", addr:"자양2동 680-63번지 일원", len:840, reason:"", lat:37.5350, lng:127.0720, level:"low"},
+  {id:19, gu:"광진구", addr:"구의2동 63-7 외 2필지 일원", len:240, reason:"", lat:37.5425, lng:127.0895, level:"low"},
+  {id:20, gu:"광진구", addr:"화양동 111-117번지 일원", len:500, reason:"", lat:37.5445, lng:127.0710, level:"low"},
+  {id:21, gu:"광진구", addr:"화양동 18-12번지 일원", len:130, reason:"", lat:37.5435, lng:127.0695, level:"low"},
+  {id:22, gu:"광진구", addr:"중곡4동 93-13 외 6필지 일원", len:100, reason:"", lat:37.5560, lng:127.0800, level:"low"},
+  {id:23, gu:"광진구", addr:"중곡1동 647-16 외 1필지 일원", len:60, reason:"", lat:37.5590, lng:127.0760, level:"low"},
+  {id:24, gu:"광진구", addr:"구의3동 587-6 외 5필지 일원", len:170, reason:"", lat:37.5400, lng:127.0920, level:"low"},
+  {id:25, gu:"광진구", addr:"중곡3동 695 외 2필지 일원", len:270, reason:"", lat:37.5570, lng:127.0780, level:"low"},
+  {id:26, gu:"광진구", addr:"강변역 2번출구와 테크노마트 사이", len:120, reason:"지반침하 발생구간", lat:37.5350, lng:127.0950, level:"high"},
+  {id:27, gu:"광진구", addr:"자양동 621번지 일원", len:140, reason:"", lat:37.5340, lng:127.0740, level:"low"},
+  {id:28, gu:"금천구", addr:"가산동 343-8 ~ 가산동 481-11", len:1967, reason:"침수취약구간", lat:37.4780, lng:126.8850, level:"high"},
+  {id:29, gu:"금천구", addr:"가산동 535-155 ~ 가산동 459-5", len:478, reason:"침수취약구간", lat:37.4800, lng:126.8880, level:"high"},
+  {id:30, gu:"금천구", addr:"가산동 547-81 ~ 가산동 371-12", len:478, reason:"침수취약구간", lat:37.4790, lng:126.8870, level:"high"},
+  {id:31, gu:"금천구", addr:"가산동 557-4 ~ 가산동 356-5", len:350, reason:"침수취약구간", lat:37.4770, lng:126.8840, level:"high"},
+  {id:32, gu:"금천구", addr:"가산동 6801 ~ 가산동 505-3", len:2380, reason:"침수취약구간", lat:37.4810, lng:126.8900, level:"high"},
+  {id:33, gu:"금천구", addr:"가산동 327-18 ~ 가산동 569-21", len:250, reason:"침수취약구간", lat:37.4765, lng:126.8830, level:"high"},
+  {id:34, gu:"금천구", addr:"시흥동 911 ~ 시흥동 930-56", len:520, reason:"지반침하 발생 이력", lat:37.4600, lng:126.9000, level:"high"},
+  {id:35, gu:"노원구", addr:"광운로2나길", len:335, reason:"잦은 지반침하 발생", lat:37.6200, lng:127.0600, level:"high"},
+  {id:36, gu:"노원구", addr:"한글비석로20길, 덕릉로83길", len:575, reason:"잦은 지반침하 발생", lat:37.6300, lng:127.0700, level:"high"},
+  {id:37, gu:"마포구", addr:"고산16길 (대흥동 20-24 ~ 대흥동 22-45)", len:125, reason:"지반침하 다발 구역", lat:37.5550, lng:126.9450, level:"high"},
+  {id:38, gu:"마포구", addr:"연남로1길 (연남동 564-37 ~ 연남동 567-34)", len:400, reason:"장기사용 상수도관", lat:37.5620, lng:126.9250, level:"mid"},
+  {id:39, gu:"성동구", addr:"도선동 35-2 ~ 마장동 470-1", len:1150, reason:"동북선 공사현장", lat:37.5680, lng:127.0300, level:"high"},
+  {id:40, gu:"성동구", addr:"행당동 286-3 ~ 행당동 128-22", len:640, reason:"하수관거 공사완료 현장", lat:37.5570, lng:127.0300, level:"mid"},
+  {id:41, gu:"성동구", addr:"성수동1가 670-27 ~ 성수동1가 656-292", len:350, reason:"재개발 공사장 주변", lat:37.5450, lng:127.0550, level:"high"},
+  {id:42, gu:"종로구", addr:"연건동 187-1 ~ 효제동 98", len:290, reason:"지하굴착 진행중인 굴착공사장(25.16m) 주변", lat:37.5780, lng:127.0000, level:"high"},
+  {id:43, gu:"종로구", addr:"효제동 69-7 ~ 효제동 103", len:141, reason:"", lat:37.5770, lng:127.0010, level:"low"},
+  {id:44, gu:"종로구", addr:"인사동 232 ~ 종로2가 9", len:105, reason:"지하굴착 진행중인 굴착공사장(37.86m) 주변", lat:37.5740, lng:126.9860, level:"high"},
+  {id:45, gu:"종로구", addr:"종로2가 11-1 ~ 종로2가 25", len:155, reason:"", lat:37.5700, lng:126.9870, level:"low"},
+  {id:46, gu:"종로구", addr:"종로2가 23 ~ 인사동 170", len:305, reason:"", lat:37.5710, lng:126.9860, level:"low"},
+  {id:47, gu:"종로구", addr:"관훈동 192-13 ~ 견지동 95", len:200, reason:"지하굴착 진행중인 굴착공사장(12.71m) 주변", lat:37.5730, lng:126.9850, level:"high"},
+  {id:48, gu:"종로구", addr:"효자동 25 ~ 효자동 150", len:220, reason:"노후 지하시설물(30년 이상) 다수", lat:37.5820, lng:126.9750, level:"mid"},
+  {id:49, gu:"종로구", addr:"소격동 73 ~ 재동 12", len:420, reason:"노후 지하시설물(30년 이상) 다수", lat:37.5800, lng:126.9800, level:"mid"},
+  {id:50, gu:"종로구", addr:"재동 25-4 ~ 재동 109", len:220, reason:"노후 지하시설물(30년 이상) 다수", lat:37.5790, lng:126.9820, level:"mid"}
+];
+
+const LEVEL_COLOR = { high: "#dc2626", mid: "#f59e0b", low: "#eab308" };
+const LEVEL_LABEL = { high: "고위험", mid: "중위험", low: "저위험" };
+const RISK_RADIUS_M = 150; // 위험지역 판정 반경(미터)
+
+let map, routingControl, currentRoute = null, currentRiskPoints = [];
+
+/* ---------- 지도 초기화 ---------- */
+function initMap() {
+  map = L.map('map', { zoomControl: true }).setView([37.5665, 126.9780], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  SINKHOLES.forEach(s => {
+    const color = LEVEL_COLOR[s.level];
+    const circle = L.circle([s.lat, s.lng], {
+      radius: s.len > 1000 ? 220 : 90,
+      color: color, fillColor: color, fillOpacity: 0.22, weight: 2
+    }).addTo(map);
+    circle.bindPopup(
+      '<b>' + LEVEL_LABEL[s.level] + '</b> · ' + s.gu + '<br>' +
+      s.addr + '<br>연장 ' + s.len.toLocaleString() + 'm' +
+      (s.reason ? '<br><span style="color:#64748b">사유: ' + s.reason + '</span>' : '')
+    );
+    circle.on('click', () => map.setView([s.lat, s.lng], 16));
+  });
+}
+
+/* ---------- 사이드바 목록 ---------- */
+function renderList() {
+  const list = document.getElementById('list');
+  list.innerHTML = SINKHOLES.map(s =>
+    '<div class="card" onclick="focusSinkhole(' + s.id + ')">' +
+      '<div class="top"><span class="gu">' + s.gu + '</span>' +
+      '<span class="len">' + s.len.toLocaleString() + 'm</span></div>' +
+      '<div class="addr">' + s.addr + '</div>' +
+      (s.reason ? '<div class="reason">' + s.reason + '</div>' : '') +
+    '</div>'
+  ).join('');
+}
+
+function focusSinkhole(id) {
+  const s = SINKHOLES.find(x => x.id === id);
+  if (!s) return;
+  map.setView([s.lat, s.lng], 16);
+  L.popup().setLatLng([s.lat, s.lng])
+    .setContent('<b>' + LEVEL_LABEL[s.level] + '</b> · ' + s.gu + '<br>' + s.addr)
+    .openOn(map);
+}
+
+/* ---------- 좌표 간 거리(미터) ---------- */
+function haversine(lat1, lng1, lat2, lng2) {
+  const R = 6371000, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/* ---------- 경로 탐색 ---------- */
+function findRoute() {
+  const startText = document.getElementById('startInput').value.trim();
+  const endText = document.getElementById('endInput').value.trim();
+  if (!startText || !endText) { showToast('출발지와 도착지를 모두 입력해 주세요.'); return; }
+
+  showToast('경로를 계산하는 중입니다...');
+
+  // Nominatim으로 주소 → 좌표 변환
+  Promise.all([geocode(startText), geocode(endText)])
+    .then(([start, end]) => {
+      if (!start || !end) { showToast('주소를 찾지 못했습니다. 더 구체적으로 입력해 주세요.'); return; }
+      drawRoute(start, end);
+    })
+    .catch(() => showToast('경로 계산 중 오류가 발생했습니다.'));
+}
+
+function geocode(query) {
+  const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query + ' 서울');
+  return fetch(url, { headers: { 'Accept': 'application/json' } })
+    .then(r => r.json())
+    .then(d => d.length ? { lat: parseFloat(d[0].lat), lng: parseFloat(d[0].lon) } : null)
+    .catch(() => null);
+}
+
+function drawRoute(start, end) {
+  if (routingControl) { map.removeControl(routingControl); routingControl = null; }
+
+  routingControl = L.Routing.control({
+    waypoints: [L.latLng(start.lat, start.lng), L.latLng(end.lat, end.lng)],
+    router: L.Routing.osrmv1({ serviceUrl: 'https://router.project-osrm.org/route/v1' }),
+    lineOptions: { styles: [{ color: '#2563eb', weight: 6, opacity: 0.85 }] },
+    addWaypoints: false,
+    draggableWaypoints: false,
+    fitSelectedRoutes: true,
+    show: false,
+    createMarker: function(i, wp) {
+      return L.marker(wp.latLng, {
+        icon: L.divIcon({
+          className: '',
+          html: '<div style="background:' + (i === 0 ? '#059669' : '#dc2626') + ';width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3)"></div>',
+          iconSize: [16, 16], iconAnchor: [8, 8]
+        })
+      });
+    }
+  }).addTo(map);
+
+  routingControl.on('routesfound', function(e) {
+    const route = e.routes[0];
+    currentRoute = route;
+    const coords = route.coordinates;
+
+    // 경로상 위험지역 탐지
+    const risks = [];
+    SINKHOLES.forEach(s => {
+      for (let i = 0; i < coords.length; i++) {
+        if (haversine(coords[i].lat, coords[i].lng, s.lat, s.lng) <= RISK_RADIUS_M) {
+          risks.push(s);
+          break;
+        }
+      }
+    });
+    currentRiskPoints = risks;
+
+    if (risks.length > 0) {
+      showRiskModal(risks);
+    } else {
+      showToast('✅ 안전합니다. 경로상에 싱크홀 위험지역이 없습니다.');
+    }
+  });
+
+  routingControl.on('routingerror', function() {
+    showToast('경로를 찾지 못했습니다. 출발지·도착지를 다시 확인해 주세요.');
+  });
+}
+
+/* ---------- 위험 경고 팝업 ---------- */
+function showRiskModal(risks) {
+  const listEl = document.getElementById('riskList');
+  listEl.innerHTML = risks.map(s =>
+    '<div class="risk-item"><b>' + LEVEL_LABEL[s.level] + '</b> · ' + s.gu + ' — ' + s.addr + '</div>'
+  ).join('');
+  document.getElementById('overlay').classList.add('show');
+}
+
+function chooseSafeRoute() {
+  document.getElementById('overlay').classList.remove('show');
+  if (!currentRoute || !routingControl) return;
+
+  showToast('우회 안전 경로를 탐색합니다...');
+
+  // 위험지역을 회피하는 중간 경유지 생성
+  const wp = routingControl.getWaypoints();
+  const start = wp[0].latLng, end = wp[1].latLng;
+  const avoidPoints = buildAvoidWaypoints(start, end, currentRiskPoints);
+
+  map.removeControl(routingControl);
+  routingControl = L.Routing.control({
+    waypoints: [start, ...avoidPoints, end],
+    router: L.Routing.osrmv1({ serviceUrl: 'https://router.project-osrm.org/route/v1' }),
+    lineOptions: { styles: [{ color: '#059669', weight: 6, opacity: 0.9 }] },
+    addWaypoints: false,
+    draggableWaypoints: false,
+    fitSelectedRoutes: true,
+    show: false,
+    createMarker: function(i, w) {
+      if (i === 0 || i === avoidPoints.length + 1) {
+        return L.marker(w.latLng, {
+          icon: L.divIcon({
+            className: '',
+            html: '<div style="background:' + (i === 0 ? '#059669' : '#dc2626') + ';width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3)"></div>',
+            iconSize: [16, 16], iconAnchor: [8, 8]
+          })
+        });
+      }
+      return null;
+    }
+  }).addTo(map);
+
+  routingControl.on('routesfound', function(e) {
+    const coords = e.routes[0].coordinates;
+    const remain = [];
+    SINKHOLES.forEach(s => {
+      for (let i = 0; i < coords.length; i++) {
+        if (haversine(coords[i].lat, coords[i].lng, s.lat, s.lng) <= RISK_RADIUS_M) { remain.push(s); break; }
+      }
+    });
+    if (remain.length === 0) {
+      showToast('✅ 우회 경로로 변경되었습니다. 위험지역을 모두 피했습니다.');
+    } else {
+      showToast('⚠️ 일부 위험지역은 지형상 우회가 어렵습니다. (' + remain.length + '곳)');
+    }
+  });
+}
+
+function buildAvoidWaypoints(start, end, risks) {
+  // 위험지역 주변을 우회하는 경유지 생성 (위험지역 중심에서 수직 방향으로 300m 이탈)
+  const points = [];
+  const midLat = (start.lat + end.lat) / 2, midLng = (start.lng + end.lng) / 2;
+
+  risks.slice(0, 3).forEach(s => {
+    const dLat = s.lat - midLat, dLng = s.lng - midLng;
+    const dist = Math.sqrt(dLat*dLat + dLng*dLng) || 1;
+    // 수직 방향 벡터
+    const perpLat = -dLng / dist, perpLng = dLat / dist;
+    const offset = 0.003; // 약 300m
+    points.push(L.latLng(s.lat + perpLat * offset, s.lng + perpLng * offset));
+  });
+  return points;
+}
+
+function chooseOriginalRoute() {
+  document.getElementById('overlay').classList.remove('show');
+  showToast('⚠️ 기존 경로를 이용합니다. 위험지역 통과 시 각별히 주의하세요.');
+}
+
+/* ---------- 토스트 ---------- */
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/* ---------- 시작 ---------- */
+initMap();
+renderList();
+</script>
+</body>
+</html>
